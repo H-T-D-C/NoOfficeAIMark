@@ -58,6 +58,60 @@
   const tableHead = document.getElementById("tableHead");
   const tableBody = document.getElementById("tableBody");
 
+  const THEME_STORAGE_KEY = "noofficeaimark.theme";
+  const colorSchemeMedia = window.matchMedia
+    ? window.matchMedia("(prefers-color-scheme: dark)")
+    : null;
+  const themeRadios = document.querySelectorAll('input[name="themePref"]');
+
+  function resolveTheme(pref) {
+    if (pref === "light" || pref === "dark") return pref;
+    return colorSchemeMedia && colorSchemeMedia.matches ? "dark" : "light";
+  }
+
+  function applyTheme(pref, { persist = false } = {}) {
+    const valid = pref === "light" || pref === "dark" || pref === "system" ? pref : "system";
+    const resolved = resolveTheme(valid);
+    document.documentElement.dataset.themePref = valid;
+    document.documentElement.dataset.theme = resolved;
+
+    themeRadios.forEach((radio) => {
+      radio.checked = radio.value === valid;
+    });
+
+    if (persist) {
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, valid);
+      } catch {
+        // Ignore storage errors in restricted contexts
+      }
+    }
+  }
+
+  // Sync UI toggle with initial preference applied by head script
+  applyTheme(document.documentElement.dataset.themePref || "system");
+
+  themeRadios.forEach((radio) => {
+    radio.addEventListener("change", () => {
+      if (radio.checked) {
+        applyTheme(radio.value, { persist: true });
+      }
+    });
+  });
+
+  if (colorSchemeMedia) {
+    const handleOsThemeChange = () => {
+      if ((document.documentElement.dataset.themePref || "system") === "system") {
+        applyTheme("system");
+      }
+    };
+    if (typeof colorSchemeMedia.addEventListener === "function") {
+      colorSchemeMedia.addEventListener("change", handleOsThemeChange);
+    } else if (typeof colorSchemeMedia.addListener === "function") {
+      colorSchemeMedia.addListener(handleOsThemeChange);
+    }
+  }
+
   // Header scroll separation
   window.addEventListener(
     "scroll",

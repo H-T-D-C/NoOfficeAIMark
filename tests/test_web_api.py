@@ -24,9 +24,17 @@ def test_web_static_and_health() -> None:
     r_idx = client.get("/")
     assert r_idx.status_code == 200
     assert "NoOfficeAIMark" in r_idx.text
+    assert 'id="themeSwitch"' in r_idx.text
+    assert "noofficeaimark.theme" in r_idx.text
+    assert "prefers-color-scheme: dark" in r_idx.text
 
-    assert client.get("/static/styles.css").status_code == 200
-    assert client.get("/static/app.js").status_code == 200
+    r_css = client.get("/static/styles.css")
+    assert r_css.status_code == 200
+    assert ':root[data-theme="dark"]' in r_css.text
+
+    r_js = client.get("/static/app.js")
+    assert r_js.status_code == 200
+    assert "noofficeaimark.theme" in r_js.text
 
     r_health = client.get("/api/health")
     assert r_health.status_code == 200

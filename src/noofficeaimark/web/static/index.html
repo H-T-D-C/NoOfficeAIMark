@@ -10,6 +10,22 @@
     href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231B4FD8'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' stroke='%23FFFFFF' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
   />
   <link rel="stylesheet" href="/static/styles.css" />
+  <script>
+    (() => {
+      try {
+        const key = "noofficeaimark.theme";
+        const saved = localStorage.getItem(key);
+        const pref = saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
+        const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        const resolved = pref === "system" ? (prefersDark ? "dark" : "light") : pref;
+        document.documentElement.dataset.themePref = pref;
+        document.documentElement.dataset.theme = resolved;
+      } catch {
+        document.documentElement.dataset.themePref = "system";
+        document.documentElement.dataset.theme = "light";
+      }
+    })();
+  </script>
 </head>
 <body>
   <header class="topbar" id="topbar">
@@ -18,8 +34,40 @@
         <a href="/" class="wordmark">NoOfficeAIMark</a>
         <span class="brand-subtitle">Office ファイルの生成メタデータ検査と削除</span>
       </div>
-      <div class="topbar-meta" aria-label="動作モード">
+      <div class="topbar-meta">
         <span class="local-note">完全ローカル処理<span class="local-note-detail"> (外部送信なし)</span></span>
+        <div class="theme-switch" role="radiogroup" aria-label="表示テーマ切替" id="themeSwitch">
+          <label class="theme-option" title="デバイスのテーマに自動で合わせる">
+            <input type="radio" name="themePref" value="system" checked />
+            <span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+                <line x1="8" y1="21" x2="16" y2="21"></line>
+                <line x1="12" y1="17" x2="12" y2="21"></line>
+              </svg>
+              <em class="theme-label">自動</em>
+            </span>
+          </label>
+          <label class="theme-option" title="ライトモード">
+            <input type="radio" name="themePref" value="light" />
+            <span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4"></circle>
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+              </svg>
+              <em class="theme-label">ライト</em>
+            </span>
+          </label>
+          <label class="theme-option" title="ダークモード">
+            <input type="radio" name="themePref" value="dark" />
+            <span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+              </svg>
+              <em class="theme-label">ダーク</em>
+            </span>
+          </label>
+        </div>
       </div>
     </div>
   </header>
