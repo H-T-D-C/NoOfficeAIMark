@@ -379,6 +379,24 @@ def verify(
         raise typer.Exit(code=1)
 
 
+def _open_browser_when_ready(host: str, port: int, *, timeout: float = 10.0) -> None:
+    """Wait until the local HTTP server accepts connections, then open the default browser."""
+    import socket
+    import time
+    import webbrowser
+
+    connect_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
+    url = f"http://{connect_host}:{port}"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((connect_host, port), timeout=0.25):
+                webbrowser.open(url)
+                return
+        except OSError:
+            time.sleep(0.15)
+
+
 @app.command()
 def web(
     host: Annotated[
@@ -395,8 +413,17 @@ def web(
             help="Port number to listen on.",
         ),
     ] = 8765,
+    open_browser: Annotated[
+        bool,
+        typer.Option(
+            "--open/--no-open",
+            help="Automatically open the Web UI in the default browser once started.",
+        ),
+    ] = False,
 ) -> None:
     """Start the local browser Web UI (runs completely offline on your machine)."""
+    import threading
+
     import uvicorn
 
     from noofficeaimark.web.app import create_app
@@ -407,4 +434,10 @@ def web(
             err=True,
         )
     typer.echo(f"Starting NoOfficeAIMark Web UI at http://{host}:{port}")
+    if open_browser:
+        threading.Thread(
+            target=_open_browser_when_ready,
+            args=(host, port),
+            daemon=True,
+        ).start()
     uvicorn.run(create_app(), host=host, port=port, log_level="warning")

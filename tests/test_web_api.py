@@ -147,3 +147,27 @@ def test_web_api_invalid_profile_returns_400(tmp_path: Path) -> None:
         data={"profile": "unknown-mode"},
     )
     assert r.status_code == 400
+
+
+def test_web_cli_open_flag_and_browser_helper(monkeypatch) -> None:
+    import socket
+    import webbrowser
+
+    from typer.testing import CliRunner
+
+    from noofficeaimark.cli import _open_browser_when_ready, app
+
+    res = CliRunner().invoke(app, ["web", "--help"])
+    assert res.exit_code == 0
+    assert "--open" in res.stdout
+
+    opened: list[str] = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        _open_browser_when_ready("127.0.0.1", port, timeout=2.0)
+
+    assert opened == [f"http://127.0.0.1:{port}"]

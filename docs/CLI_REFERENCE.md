@@ -181,13 +181,16 @@ noofficeaimark web [OPTIONS]
 | :--- | :--- | :--- | :--- |
 | `--host` | `STR` | `127.0.0.1` | リッスンするホストアドレス（ローカル専用運用のため `127.0.0.1` 推奨） |
 | `--port` | `INT` | `8765` | リッスンするポート番号 |
+| `--open` / `--no-open` | フラグ | `--no-open` | サーバー起動後に既定のブラウザで自動的に Web UI を開く |
 
 ```bash
-# デフォルト (http://127.0.0.1:8765) で起動
-noofficeaimark web
+# デフォルト (http://127.0.0.1:8765) で起動し、ブラウザを自動で開く
+noofficeaimark web --open
 
 # ポートを変更して起動
-noofficeaimark web --port 9000
+noofficeaimark web --port 9000 --open
+
+# Windows の場合は start.bat のダブルクリック（または start.bat 9000）で初回セットアップ込み起動が可能
 ```
 
 ---

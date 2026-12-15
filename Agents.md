@@ -9,7 +9,7 @@
 - **通常開発・テスト**: すべての実装・テスト・スキル管理は **`dev` ブランチ** で完結させる。
 - **`main` ブランチの構成方針**:
   - `main` には **動作に必要な最低限のスクリプトとエンドユーザー向けドキュメントのみ** を配置する。
-  - `main` に含めるもの: `src/`, `docs/`, `README.md`, `PLAN.md`, `LICENSE`, `pyproject.toml`, `.gitignore`
+  - `main` に含めるもの: `src/`, `docs/`, `README.md`, `PLAN.md`, `LICENSE`, `pyproject.toml`, `start.bat`, `.gitattributes`, `.gitignore`
   - **`dev` のみで保持し `main` には含めないもの**:
     - `Agents.md`（本ファイル）
     - `.agents/`（エージェント用スキル群）
@@ -23,7 +23,7 @@ git checkout main
 # dev からランタイム・ドキュメントのみを同期してマージ履歴を残す場合
 git merge --no-commit --no-ff dev || true
 git rm -rf --ignore-unmatch .agents tests Agents.md
-git checkout dev -- src docs README.md PLAN.md LICENSE pyproject.toml .gitignore
+git checkout dev -- src docs README.md PLAN.md LICENSE pyproject.toml start.bat .gitattributes .gitignore
 git commit -m "release: sync phase X from dev (runtime and docs only)"
 git push origin main
 git checkout dev
