@@ -1,19 +1,14 @@
 # NoOfficeAIMark
 
-AI（ChatGPT / Claude / Gemini / Copilot 等）やプログラム用ライブラリ（`python-docx`, `openpyxl`, `python-pptx`, `PptxGenJS`, `docx` 等）によって生成された Office ファイル（`.docx`, `.xlsx`, `.pptx`）に残存するメタデータ・生成痕跡を**検出（Inspect）・削除（Clean）・検証（Verify）**するローカル実行ツールです。
+AI（ChatGPT / Claude / Gemini / Copilot 等）やプログラム用ライブラリ（`python-docx`, `openpyxl`, `python-pptx`, `PptxGenJS`, `docx` 等）によって生成された Office ファイル（`.docx`, `.xlsx`, `.pptx`）に残存するメタデータ・生成痕跡を**検出（Inspect）・外科的削除（Clean）・再検証（Verify）**するローカル実行ツールです。
 
 詳細な調査結果と開発計画は [PLAN.md](./PLAN.md) を参照してください。
 
-## 現在の実装状況（Phase 1）
-- ✅ **Layer 1〜5 網羅スキャナー & `inspect` CLI**（`.docx`, `.xlsx`, `.pptx` 対応）
-  - Layer 1: `docProps/`（`core.xml`, `app.xml`, `custom.xml`, `thumbnail`）
-  - Layer 2: `META-INF/content_credential.c2pa`（C2PA Content Credentials）、`customXml/`
-  - Layer 3: テーマ名（`"ChatGPT"` 等）、XML コメント、画像 Alt Text、コメント・変更履歴著者、編集 ID（`rsid`/`calcId`）、可視キャプション警告
-  - Layer 4: 埋め込み画像（PNG / JPEG / WebP / SVG の EXIF・XMP・IPTC・C2PA チャンク）、埋め込み Office ファイル（`*/embeddings/*`）の再帰スキャン
-  - Layer 5: ZIP コンテナヘッダ（Unix フラグ・Extra Fields・固定タイムスタンプ・ZIP コメント）
-  - セキュリティ検証: XXE 対策、ZIP Bomb / Zip Slip 対策、暗号化・デジタル署名済みファイル検知
-- 🚧 Phase 2: `clean` / `verify` CLI 実装予定
-- 🚧 Phase 4: ローカル Web UI 実装予定
+## 実装状況
+- ✅ **Phase 1**: Layer 1〜5 網羅スキャナー & `inspect` CLI
+- ✅ **Phase 2**: 外科的 OOXML クリーニング・無劣化画像/C2PA 除去・埋め込み再帰処理・`clean` / `verify` CLI
+- 🚧 **Phase 3**: 高度な痕跡対応・複雑ドキュメント回帰テスト拡充
+- 🚧 **Phase 4**: ローカル Web UI（ドラッグ＆ドロップ対応）
 
 ## セットアップ
 
@@ -23,14 +18,31 @@ source .venv/bin/activate
 uv pip install -e ".[dev]"
 ```
 
-## 使い方（Phase 1: `inspect`）
+## 使い方
 
 ```bash
-# 単一ファイルを検査（コンソール表出力）
+# 1. 検査（非破壊・Layer 1〜5 をスキャン）
 noofficeaimark inspect sample.docx
+noofficeaimark inspect ./docs --recursive --format json --ai-only
 
-# ディレクトリを再帰検査して JSON で出力
-noofficeaimark inspect ./docs --recursive --format json
+# 2. クリーニング（別ファイルへ出力 + 自動再検証）
+noofficeaimark clean sample.docx -o sample_clean.docx
+
+# 3. 強サニタイズ（strict）＋バックアップ付き上書き
+noofficeaimark clean ./docs --recursive --in-place --backup --profile strict --verify
+
+# 4. 正規化（normalize）プロファイルで指定作成者・日時を設定
+noofficeaimark clean sample.docx --profile normalize \
+  --author "Taro Yamada" \
+  --created "2026-12-01T09:00:00Z" \
+  --modified "2026-12-02T14:30:00Z" \
+  --app "Microsoft Office Word"
+
+# 5. ドライラン（書き込みせず削除予定項目のみ確認）
+noofficeaimark clean sample.docx --dry-run
+
+# 6. クリーン状態の合否検証（CI/フック向け：痕跡残存時は終了コード 1）
+noofficeaimark verify sample_clean.docx --profile ai-traces
 ```
 
 ## テスト実行

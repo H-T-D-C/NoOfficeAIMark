@@ -10,10 +10,18 @@ import typer
 from rich.console import Console
 
 from noofficeaimark import __version__
-from noofficeaimark.models import FileStatus
-from noofficeaimark.pipeline import inspect_target
-from noofficeaimark.reporters.console import render_results_console
-from noofficeaimark.reporters.json_reporter import format_results_json
+from noofficeaimark.models import FileStatus, NormalizeOptions, Profile
+from noofficeaimark.pipeline import clean_target, inspect_target, verify_target
+from noofficeaimark.reporters.console import (
+    render_clean_results_console,
+    render_results_console,
+    render_verify_results_console,
+)
+from noofficeaimark.reporters.json_reporter import (
+    format_clean_results_json,
+    format_results_json,
+    format_verify_results_json,
+)
 
 app = typer.Typer(
     name="noofficeaimark",
@@ -111,4 +119,218 @@ def inspect(
     if has_error:
         raise typer.Exit(code=2)
     if fail_on_traces and has_traces:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def clean(
+    target: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            readable=True,
+            help="Path to an Office file (.docx, .xlsx, .pptx) or a directory.",
+        ),
+    ],
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output file path (single file) or directory (batch). Defaults to <name>_clean.<ext>.",
+        ),
+    ] = None,
+    in_place: Annotated[
+        bool,
+        typer.Option(
+            "--in-place",
+            "-i",
+            help="Overwrite input file(s) in place using atomic replacement.",
+        ),
+    ] = False,
+    backup: Annotated[
+        bool,
+        typer.Option(
+            "--backup",
+            "-b",
+            help="Create a .bak copy before overwriting an existing file.",
+        ),
+    ] = False,
+    profile: Annotated[
+        Profile,
+        typer.Option(
+            "--profile",
+            "-p",
+            case_sensitive=False,
+            help="Cleaning strength: ai-traces (default), strict, or normalize.",
+        ),
+    ] = Profile.AI_TRACES,
+    author: Annotated[
+        str | None,
+        typer.Option("--author", help="Replacement author name (used with --profile normalize)."),
+    ] = None,
+    last_modified_by: Annotated[
+        str | None,
+        typer.Option(
+            "--last-modified-by",
+            help="Replacement lastModifiedBy name (used with --profile normalize).",
+        ),
+    ] = None,
+    created: Annotated[
+        str | None,
+        typer.Option(
+            "--created",
+            help="Replacement W3CDTF created timestamp, e.g. 2026-12-01T09:00:00Z (normalize).",
+        ),
+    ] = None,
+    modified: Annotated[
+        str | None,
+        typer.Option(
+            "--modified",
+            help="Replacement W3CDTF modified timestamp, e.g. 2026-12-01T10:30:00Z (normalize).",
+        ),
+    ] = None,
+    application: Annotated[
+        str | None,
+        typer.Option(
+            "--app",
+            help="Replacement Application name in docProps/app.xml (normalize).",
+        ),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help="Preview cleaning actions without writing any files.",
+        ),
+    ] = False,
+    recursive: Annotated[
+        bool,
+        typer.Option(
+            "--recursive",
+            "-r",
+            help="Recursively clean .docx, .xlsx, and .pptx files in a directory.",
+        ),
+    ] = False,
+    do_verify: Annotated[
+        bool,
+        typer.Option(
+            "--verify/--no-verify",
+            help="Automatically re-verify cleaned output for zero remaining traces.",
+        ),
+    ] = True,
+    output_format: Annotated[
+        OutputFormat,
+        typer.Option(
+            "--format",
+            "-f",
+            case_sensitive=False,
+            help="Output format: table or json.",
+        ),
+    ] = OutputFormat.TABLE,
+) -> None:
+    """Surgically remove AI/program-generated metadata from Office file(s)."""
+    if in_place and output is not None:
+        typer.echo("Error: --in-place and --output cannot be used together.", err=True)
+        raise typer.Exit(code=2)
+
+    norm_opts = (
+        NormalizeOptions(
+            author=author,
+            last_modified_by=last_modified_by,
+            created=created,
+            modified=modified,
+            application=application,
+        )
+        if profile == Profile.NORMALIZE
+        else None
+    )
+
+    results = clean_target(
+        target,
+        output=output,
+        in_place=in_place,
+        backup=backup,
+        dry_run=dry_run,
+        recursive=recursive,
+        profile=profile,
+        normalize_options=norm_opts,
+        verify=do_verify,
+    )
+
+    if output_format == OutputFormat.JSON:
+        typer.echo(format_clean_results_json(results))
+    else:
+        render_clean_results_console(results, console=Console())
+
+    has_error = any(r.status == FileStatus.ERROR for r in results)
+    has_verify_failure = any(r.verified is False for r in results)
+    if has_error:
+        raise typer.Exit(code=2)
+    if has_verify_failure:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def verify(
+    target: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            readable=True,
+            help="Path to an Office file (.docx, .xlsx, .pptx) or a directory.",
+        ),
+    ],
+    profile: Annotated[
+        Profile,
+        typer.Option(
+            "--profile",
+            "-p",
+            case_sensitive=False,
+            help="Profile to verify against: ai-traces (default) or strict.",
+        ),
+    ] = Profile.AI_TRACES,
+    recursive: Annotated[
+        bool,
+        typer.Option(
+            "--recursive",
+            "-r",
+            help="Recursively verify directories for .docx, .xlsx, and .pptx files.",
+        ),
+    ] = False,
+    allow_signed: Annotated[
+        bool,
+        typer.Option(
+            "--allow-signed",
+            help="Verify digitally signed files instead of skipping them.",
+        ),
+    ] = False,
+    output_format: Annotated[
+        OutputFormat,
+        typer.Option(
+            "--format",
+            "-f",
+            case_sensitive=False,
+            help="Output format: table or json.",
+        ),
+    ] = OutputFormat.TABLE,
+) -> None:
+    """Verify that Office file(s) contain zero remaining metadata traces for the selected profile."""
+    results = verify_target(
+        target,
+        profile=profile,
+        recursive=recursive,
+        allow_signed=allow_signed,
+    )
+
+    if output_format == OutputFormat.JSON:
+        typer.echo(format_verify_results_json(results))
+    else:
+        render_verify_results_console(results, console=Console())
+
+    has_error = any(r.status == FileStatus.ERROR for r in results)
+    all_passed = all(r.passed for r in results)
+    if has_error:
+        raise typer.Exit(code=2)
+    if not all_passed:
         raise typer.Exit(code=1)

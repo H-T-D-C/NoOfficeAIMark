@@ -1,11 +1,11 @@
-"""Layer 4 handler: recursive inspection of embedded OOXML files (*/embeddings/*)."""
+"""Layer 4 handler: recursive inspection and cleaning of embedded OOXML files (*/embeddings/*)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import PurePosixPath
 
-from noofficeaimark.models import Finding, Layer, Severity
+from noofficeaimark.models import CleanAction, Finding, Layer, NormalizeOptions, Profile, Severity
 from noofficeaimark.opc.package import OpcPackage
 from noofficeaimark.opc.security import (
     MAX_EMBEDDING_DEPTH,
@@ -15,6 +15,10 @@ from noofficeaimark.opc.security import (
 from noofficeaimark.signatures import SUPPORTED_EXTENSIONS
 
 PackageInspectorFn = Callable[[OpcPackage, int], list[Finding]]
+PackageCleanerFn = Callable[
+    [bytes, str, Profile, NormalizeOptions | None, int],
+    tuple[bytes, list[CleanAction]],
+]
 
 
 def inspect_embeddings(
@@ -40,7 +44,6 @@ def inspect_embeddings(
         try:
             nested_pkg = OpcPackage.from_bytes(raw, source_name=part)
         except OpcError:
-            # Non-OOXML OLE binary or unsupported embedding; skip safely.
             continue
 
         nested_findings = inspect_package_fn(nested_pkg, depth + 1)
@@ -62,3 +65,47 @@ def inspect_embeddings(
                 findings.append(nf)
 
     return findings
+
+
+def clean_embeddings(
+    pkg: OpcPackage,
+    clean_package_bytes_fn: PackageCleanerFn,
+    *,
+    profile: Profile,
+    normalize_options: NormalizeOptions | None = None,
+    depth: int = 0,
+) -> list[CleanAction]:
+    """Recursively clean embedded .docx/.xlsx/.pptx files under */embeddings/*."""
+    if depth >= MAX_EMBEDDING_DEPTH:
+        return []
+
+    actions: list[CleanAction] = []
+    for part in list(pkg.list_parts()):
+        lower = part.lower()
+        if "/embeddings/" not in lower:
+            continue
+        raw = pkg.read_bytes(part)
+        suffix = PurePosixPath(lower).suffix
+        if suffix not in SUPPORTED_EXTENSIONS and not raw.startswith(ZIP_MAGIC):
+            continue
+
+        try:
+            # Quick check that this is a supported OOXML package before recursing.
+            OpcPackage.from_bytes(raw, source_name=part)
+        except OpcError:
+            continue
+
+        cleaned_bytes, nested_actions = clean_package_bytes_fn(
+            raw,
+            part,
+            profile,
+            normalize_options,
+            depth + 1,
+        )
+        if nested_actions:
+            pkg.set_bytes(part, cleaned_bytes)
+            for act in nested_actions:
+                act.nested_in = f"{part} -> {act.nested_in}" if act.nested_in else part
+                actions.append(act)
+
+    return actions

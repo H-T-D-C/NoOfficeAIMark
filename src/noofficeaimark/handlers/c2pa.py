@@ -1,10 +1,10 @@
-"""Layer 2 handler: C2PA Content Credentials detection in ZIP-based OOXML packages."""
+"""Layer 2 handler: C2PA Content Credentials detection and removal in ZIP-based OOXML packages."""
 
 from __future__ import annotations
 
 import re
 
-from noofficeaimark.models import Finding, Layer, Severity
+from noofficeaimark.models import CleanAction, Finding, Layer, Profile, Severity
 from noofficeaimark.opc.package import OpcPackage
 from noofficeaimark.signatures import truncate_value
 
@@ -50,3 +50,25 @@ def inspect_c2pa(pkg: OpcPackage) -> list[Finding]:
                 )
             )
     return findings
+
+
+def clean_c2pa(pkg: OpcPackage, profile: Profile) -> list[CleanAction]:
+    """Remove all embedded C2PA Content Credentials entries from the package."""
+    _ = profile  # Removed under all profiles
+    actions: list[CleanAction] = []
+    for part in list(pkg.list_parts()):
+        lower = part.lower()
+        if lower == "meta-inf/content_credential.c2pa" or lower.endswith(".c2pa"):
+            hints = _extract_c2pa_hints(pkg.read_bytes(part))
+            pkg.remove_part(part)
+            actions.append(
+                CleanAction(
+                    layer=Layer.LAYER2_PROVENANCE,
+                    location=part,
+                    field="C2PA Manifest Store",
+                    action="removed",
+                    before=hints,
+                    after="(part removed)",
+                )
+            )
+    return actions
