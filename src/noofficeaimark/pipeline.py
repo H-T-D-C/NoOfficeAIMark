@@ -12,6 +12,7 @@ from noofficeaimark.handlers.internal_xml import clean_internal_xml, inspect_int
 from noofficeaimark.handlers.media import clean_media, inspect_media
 from noofficeaimark.models import (
     CleanAction,
+    CleanOptions,
     CleanResult,
     FileStatus,
     Finding,
@@ -171,12 +172,23 @@ def inspect_target(
 # ---------------------------------------------------------------------------
 
 
-def _filter_violations_for_profile(findings: list[Finding], profile: Profile) -> list[Finding]:
+def _filter_violations_for_profile(
+    findings: list[Finding],
+    profile: Profile,
+    *,
+    preserve_custom_xml_namespaces: tuple[str, ...] = (),
+) -> list[Finding]:
     """Return remaining removable findings that violate the given cleaning profile."""
     violations: list[Finding] = []
     for f in findings:
         if not f.removable:
             continue
+        if f.field.startswith("customXml") and preserve_custom_xml_namespaces:
+            # Finding.value is formatted as "{namespace}localname"
+            if f.value.startswith("{") and "}" in f.value:
+                ns = f.value[1 : f.value.index("}")]
+                if any(ns.startswith(p) for p in preserve_custom_xml_namespaces):
+                    continue
         if profile == Profile.STRICT:
             # Standard Microsoft Office customXml (e.g. bibliography) is intentionally preserved.
             if f.field == "customXml (standard)":
@@ -193,6 +205,7 @@ def verify_bytes(
     source_name: str,
     *,
     profile: Profile = Profile.AI_TRACES,
+    preserve_custom_xml_namespaces: tuple[str, ...] = (),
     allow_signed: bool = False,
 ) -> VerifyResult:
     """Verify whether an in-memory Office buffer is clean under the chosen profile."""
@@ -207,7 +220,11 @@ def verify_bytes(
             message=insp.message,
         )
 
-    violations = _filter_violations_for_profile(insp.findings, profile)
+    violations = _filter_violations_for_profile(
+        insp.findings,
+        profile,
+        preserve_custom_xml_namespaces=preserve_custom_xml_namespaces,
+    )
     advisories = [f for f in insp.findings if f.severity == Severity.ADVISORY]
     return VerifyResult(
         path=source_name,
@@ -224,6 +241,7 @@ def verify_file(
     path: Path,
     *,
     profile: Profile = Profile.AI_TRACES,
+    preserve_custom_xml_namespaces: tuple[str, ...] = (),
     allow_signed: bool = False,
 ) -> VerifyResult:
     """Verify whether a single Office file on disk is clean under the chosen profile."""
@@ -238,7 +256,11 @@ def verify_file(
             message=insp.message,
         )
 
-    violations = _filter_violations_for_profile(insp.findings, profile)
+    violations = _filter_violations_for_profile(
+        insp.findings,
+        profile,
+        preserve_custom_xml_namespaces=preserve_custom_xml_namespaces,
+    )
     advisories = [f for f in insp.findings if f.severity == Severity.ADVISORY]
     return VerifyResult(
         path=str(path),
@@ -273,6 +295,7 @@ def _clean_package_bytes(
     source_name: str,
     profile: Profile,
     normalize_options: NormalizeOptions | None = None,
+    clean_options: CleanOptions | None = None,
     depth: int = 0,
     *,
     allow_signed: bool = False,
@@ -282,8 +305,8 @@ def _clean_package_bytes(
 
     actions.extend(clean_doc_props(pkg, profile, normalize_options=normalize_options))
     actions.extend(clean_c2pa(pkg, profile))
-    actions.extend(clean_custom_xml(pkg, profile))
-    actions.extend(clean_internal_xml(pkg, profile))
+    actions.extend(clean_custom_xml(pkg, profile, options=clean_options))
+    actions.extend(clean_internal_xml(pkg, profile, options=clean_options))
     actions.extend(clean_media(pkg, profile))
     actions.extend(
         clean_embeddings(
@@ -291,6 +314,7 @@ def _clean_package_bytes(
             _clean_package_bytes,
             profile=profile,
             normalize_options=normalize_options,
+            clean_options=clean_options,
             depth=depth,
         )
     )
@@ -321,6 +345,7 @@ def clean_bytes(
     *,
     profile: Profile = Profile.AI_TRACES,
     normalize_options: NormalizeOptions | None = None,
+    clean_options: CleanOptions | None = None,
     allow_signed: bool = False,
     verify: bool = True,
 ) -> tuple[bytes | None, CleanResult]:
@@ -382,6 +407,7 @@ def clean_bytes(
             source_name,
             profile,
             normalize_options,
+            clean_options,
             depth=0,
             allow_signed=allow_signed,
         )
@@ -398,7 +424,14 @@ def clean_bytes(
     verified: bool | None = None
     remaining_traces: int | None = None
     if verify:
-        vr = verify_bytes(cleaned_bytes, source_name, profile=profile, allow_signed=allow_signed)
+        preserved_ns = clean_options.preserve_custom_xml_namespaces if clean_options else ()
+        vr = verify_bytes(
+            cleaned_bytes,
+            source_name,
+            profile=profile,
+            preserve_custom_xml_namespaces=preserved_ns,
+            allow_signed=allow_signed,
+        )
         verified = vr.passed
         remaining_traces = len(vr.remaining_findings)
 
@@ -429,6 +462,7 @@ def clean_file(
     dry_run: bool = False,
     profile: Profile = Profile.AI_TRACES,
     normalize_options: NormalizeOptions | None = None,
+    clean_options: CleanOptions | None = None,
     allow_signed: bool = False,
     verify: bool = True,
 ) -> CleanResult:
@@ -476,6 +510,7 @@ def clean_file(
         source_name=str(path),
         profile=profile,
         normalize_options=normalize_options,
+        clean_options=clean_options,
         allow_signed=allow_signed,
         verify=verify,
     )
@@ -509,6 +544,7 @@ def clean_target(
     recursive: bool = False,
     profile: Profile = Profile.AI_TRACES,
     normalize_options: NormalizeOptions | None = None,
+    clean_options: CleanOptions | None = None,
     allow_signed: bool = False,
     verify: bool = True,
 ) -> list[CleanResult]:
@@ -533,6 +569,7 @@ def clean_target(
                 dry_run=dry_run,
                 profile=profile,
                 normalize_options=normalize_options,
+                clean_options=clean_options,
                 allow_signed=allow_signed,
                 verify=verify,
             )

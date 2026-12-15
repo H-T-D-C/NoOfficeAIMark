@@ -4,9 +4,18 @@ from __future__ import annotations
 
 from lxml import etree
 
-from noofficeaimark.models import CleanAction, Finding, Layer, OfficeType, Profile, Severity
+from noofficeaimark.models import (
+    CleanAction,
+    CleanOptions,
+    Finding,
+    Layer,
+    OfficeType,
+    Profile,
+    Severity,
+)
 from noofficeaimark.opc.package import OpcPackage
 from noofficeaimark.signatures import (
+    KNOWN_EXCEL_TEMPLATE_CALC_IDS,
     KNOWN_TEMPLATE_DOC_IDS,
     KNOWN_TEMPLATE_RSID_ROOTS,
     is_prompt_like_alt_text,
@@ -17,6 +26,64 @@ from noofficeaimark.signatures import (
 )
 
 _ANONYMOUS_AUTHOR = "Author"
+
+_WORD_BODY_XML_PREFIXES: tuple[str, ...] = (
+    "word/document.xml",
+    "word/header",
+    "word/footer",
+    "word/footnotes.xml",
+    "word/endnotes.xml",
+)
+
+_WORD_COMMENT_PARTS: frozenset[str] = frozenset(
+    {
+        "word/comments.xml",
+        "word/commentsextended.xml",
+        "word/commentsids.xml",
+        "word/commentsextensible.xml",
+        "word/people.xml",
+    }
+)
+
+_WORD_FORMAT_CHANGE_TAGS: frozenset[str] = frozenset(
+    {
+        "rPrChange",
+        "pPrChange",
+        "sectPrChange",
+        "tblPrChange",
+        "tblGridChange",
+        "trPrChange",
+        "tcPrChange",
+        "numberingChange",
+    }
+)
+
+
+def _is_word_body_xml(lower_part: str) -> bool:
+    if not lower_part.endswith(".xml"):
+        return False
+    return any(lower_part.startswith(p) for p in _WORD_BODY_XML_PREFIXES)
+
+
+def _is_xr_uid_attr(attr_key: str) -> bool:
+    q = etree.QName(attr_key)
+    return q.localname == "uid" and "revision" in (q.namespace or "").lower()
+
+
+def _is_ppt_forensic_elem(tag: str) -> bool:
+    q = etree.QName(tag)
+    ns = (q.namespace or "").lower()
+    return q.localname in {"creationId", "modId"} and (
+        "powerpoint/2010/main" in ns
+        or "drawing/2014/main" in ns
+        or "presentationml/2010/main" in ns
+        or "drawingml/2014/main" in ns
+    )
+
+
+# ---------------------------------------------------------------------------
+# Inspection
+# ---------------------------------------------------------------------------
 
 
 def _inspect_themes(pkg: OpcPackage) -> list[Finding]:
@@ -187,7 +254,7 @@ def _inspect_authors_and_revisions(pkg: OpcPackage) -> list[Finding]:
         if not lower.endswith(".xml"):
             continue
 
-        if lower in {"word/comments.xml", "word/people.xml", "word/document.xml"}:
+        if lower in {"word/comments.xml", "word/people.xml"} or _is_word_body_xml(lower):
             try:
                 root = pkg.read_xml(part)
             except Exception:
@@ -204,7 +271,10 @@ def _inspect_authors_and_revisions(pkg: OpcPackage) -> list[Finding]:
                     for k, v in elem.attrib.items():
                         if etree.QName(k).localname == "author":
                             _record_author(findings, part, "w15:person/@w15:author", v, seen)
-                elif lower == "word/document.xml" and local in {"ins", "del"}:
+                elif _is_word_body_xml(lower) and (
+                    local in {"ins", "del", "moveFrom", "moveTo"}
+                    or local in _WORD_FORMAT_CHANGE_TAGS
+                ):
                     for k, v in elem.attrib.items():
                         if etree.QName(k).localname == "author":
                             _record_author(findings, part, f"w:{local}/@w:author", v, seen)
@@ -244,6 +314,7 @@ def _inspect_authors_and_revisions(pkg: OpcPackage) -> list[Finding]:
 
 def _inspect_forensic_ids(pkg: OpcPackage) -> list[Finding]:
     findings: list[Finding] = []
+
     if pkg.office_type == OfficeType.DOCX:
         settings_part = pkg.find_part_case_insensitive("word/settings.xml")
         if settings_part:
@@ -305,6 +376,100 @@ def _inspect_forensic_ids(pkg: OpcPackage) -> list[Finding]:
                     )
             except Exception:
                 pass
+
+    elif pkg.office_type == OfficeType.XLSX:
+        wb_part = pkg.find_part_case_insensitive("xl/workbook.xml")
+        if wb_part:
+            try:
+                root = pkg.read_xml(wb_part)
+                for elem in root.iter():
+                    if not isinstance(elem.tag, str):
+                        continue
+                    if etree.QName(elem.tag).localname == "calcPr":
+                        calc_id = (elem.get("calcId") or "").strip()
+                        if calc_id in KNOWN_EXCEL_TEMPLATE_CALC_IDS:
+                            findings.append(
+                                Finding(
+                                    layer=Layer.LAYER3_INTERNAL_XML,
+                                    location=wb_part,
+                                    field="calcPr/@calcId",
+                                    value=calc_id,
+                                    reason=KNOWN_EXCEL_TEMPLATE_CALC_IDS[calc_id],
+                                    severity=Severity.MEDIUM,
+                                    ai_tool_signal=True,
+                                    removable=True,
+                                )
+                            )
+            except Exception:
+                pass
+
+        # Report revision GUIDs (xr*:uid) as informational forensic IDs (removable via --strip-forensic-ids).
+        uid_count = 0
+        for part in pkg.list_parts():
+            lower = part.lower()
+            if not (lower == "xl/workbook.xml" or lower.startswith("xl/worksheets/")):
+                continue
+            if not lower.endswith(".xml"):
+                continue
+            raw = pkg.read_bytes(part)
+            if b"uid=" not in raw:
+                continue
+            try:
+                root = pkg.read_xml(part)
+                for elem in root.iter():
+                    if not isinstance(elem.tag, str):
+                        continue
+                    for k in elem.attrib:
+                        if _is_xr_uid_attr(k):
+                            uid_count += 1
+            except Exception:
+                continue
+        if uid_count:
+            findings.append(
+                Finding(
+                    layer=Layer.LAYER3_INTERNAL_XML,
+                    location="xl/workbook.xml & worksheets",
+                    field="xr:uid",
+                    value=f"{uid_count} revision GUID(s)",
+                    reason="Excel revision tracking GUIDs present (strip with --strip-forensic-ids)",
+                    severity=Severity.LOW,
+                    ai_tool_signal=False,
+                    removable=False,
+                )
+            )
+
+    elif pkg.office_type == OfficeType.PPTX:
+        ppt_id_count = 0
+        for part in pkg.list_parts():
+            lower = part.lower()
+            if not (lower == "ppt/presentation.xml" or lower.startswith("ppt/slides/slide")):
+                continue
+            if not lower.endswith(".xml"):
+                continue
+            raw = pkg.read_bytes(part)
+            if b"creationId" not in raw and b"modId" not in raw:
+                continue
+            try:
+                root = pkg.read_xml(part)
+                for elem in root.iter():
+                    if isinstance(elem.tag, str) and _is_ppt_forensic_elem(elem.tag):
+                        ppt_id_count += 1
+            except Exception:
+                continue
+        if ppt_id_count:
+            findings.append(
+                Finding(
+                    layer=Layer.LAYER3_INTERNAL_XML,
+                    location="ppt/presentation.xml & slides",
+                    field="p14:creationId / modId",
+                    value=f"{ppt_id_count} session ID(s)",
+                    reason="PowerPoint creation/modification IDs present (strip with --strip-forensic-ids)",
+                    severity=Severity.LOW,
+                    ai_tool_signal=False,
+                    removable=False,
+                )
+            )
+
     return findings
 
 
@@ -318,6 +483,7 @@ def _inspect_visible_captions(pkg: OpcPackage) -> list[Finding]:
         if not (
             lower == "word/document.xml"
             or lower.startswith("ppt/slides/slide")
+            or lower.startswith("ppt/notesslides/notesslide")
             or lower == "xl/sharedstrings.xml"
         ):
             continue
@@ -423,7 +589,6 @@ def _clean_xml_comments(pkg: OpcPackage) -> list[CleanAction]:
             continue
 
         removed_texts: list[str] = []
-        # Comments outside root are dropped automatically when serializing root itself.
         prev = root.getprevious()
         while prev is not None:
             if isinstance(prev, etree._Comment):
@@ -435,7 +600,6 @@ def _clean_xml_comments(pkg: OpcPackage) -> list[CleanAction]:
                 removed_texts.append((nxt.text or "").strip())
             nxt = nxt.getnext()
 
-        # Remove comments inside the root element tree.
         for node in list(root.iter()):
             if isinstance(node, etree._Comment):
                 removed_texts.append((node.text or "").strip())
@@ -510,6 +674,153 @@ def _clean_alt_texts(pkg: OpcPackage) -> list[CleanAction]:
     return actions
 
 
+def _strip_all_comments(pkg: OpcPackage) -> list[CleanAction]:
+    """Completely remove comments, comment author lists, and inline Word comment markers."""
+    actions: list[CleanAction] = []
+
+    # 1. Remove comment & author parts across DOCX, XLSX, PPTX
+    for part in list(pkg.list_parts()):
+        lower = part.lower()
+        is_comment_part = (
+            lower in _WORD_COMMENT_PARTS
+            or (lower.startswith("xl/comments") and lower.endswith(".xml"))
+            or (lower.startswith("xl/threadedcomments/") and lower.endswith(".xml"))
+            or lower == "xl/persons/person.xml"
+            or (lower.startswith("ppt/comments/") and lower.endswith(".xml"))
+            or lower in {"ppt/commentauthors.xml", "ppt/authors.xml"}
+        )
+        if is_comment_part:
+            pkg.remove_part(part)
+            actions.append(
+                CleanAction(
+                    layer=Layer.LAYER3_INTERNAL_XML,
+                    location=part,
+                    field="comments part",
+                    action="removed",
+                    before=part,
+                    after="(part removed)",
+                )
+            )
+
+    # 2. Remove inline Word comment markers (commentRangeStart/End/Reference) from body XML
+    if pkg.office_type == OfficeType.DOCX:
+        for part in list(pkg.list_parts()):
+            lower = part.lower()
+            if not _is_word_body_xml(lower):
+                continue
+            raw = pkg.read_bytes(part)
+            if b"commentRange" not in raw and b"commentReference" not in raw:
+                continue
+            try:
+                root = pkg.read_xml(part)
+            except Exception:
+                continue
+
+            removed_markers = 0
+            for elem in list(root.iter()):
+                if not isinstance(elem.tag, str):
+                    continue
+                local = etree.QName(elem.tag).localname
+                if local in {"commentRangeStart", "commentRangeEnd"}:
+                    parent = elem.getparent()
+                    if parent is not None:
+                        parent.remove(elem)
+                        removed_markers += 1
+                elif local == "commentReference":
+                    run = elem.getparent()
+                    if run is not None:
+                        run.remove(elem)
+                        removed_markers += 1
+                        # Drop now-empty wrapper <w:r> if it only held <w:rPr> / commentReference.
+                        if isinstance(run.tag, str) and etree.QName(run.tag).localname == "r":
+                            remaining_content = [
+                                c
+                                for c in run
+                                if isinstance(c.tag, str) and etree.QName(c.tag).localname != "rPr"
+                            ]
+                            if not remaining_content and run.getparent() is not None:
+                                run.getparent().remove(run)
+
+            if removed_markers:
+                pkg.set_xml(part, root)
+                actions.append(
+                    CleanAction(
+                        layer=Layer.LAYER3_INTERNAL_XML,
+                        location=part,
+                        field="w:comment markers",
+                        action="removed",
+                        before=f"{removed_markers} inline comment marker(s)",
+                        after="",
+                    )
+                )
+
+    return actions
+
+
+def _accept_word_revisions(pkg: OpcPackage) -> list[CleanAction]:
+    """Accept Word tracked changes (unwrap w:ins/w:moveTo, drop w:del/w:moveFrom & *PrChange)."""
+    if pkg.office_type != OfficeType.DOCX:
+        return []
+
+    actions: list[CleanAction] = []
+    for part in list(pkg.list_parts()):
+        lower = part.lower()
+        if not _is_word_body_xml(lower):
+            continue
+        try:
+            root = pkg.read_xml(part)
+        except Exception:
+            continue
+
+        accepted_ins = 0
+        dropped_del = 0
+        dropped_fmt = 0
+
+        # Process bottom-up by reversing iter() so nested revision wrappers unwrap cleanly.
+        for elem in reversed(list(root.iter())):
+            if not isinstance(elem.tag, str):
+                continue
+            local = etree.QName(elem.tag).localname
+            parent = elem.getparent()
+            if parent is None:
+                continue
+
+            if local in {"del", "moveFrom"}:
+                parent.remove(elem)
+                dropped_del += 1
+            elif local in {"ins", "moveTo"}:
+                idx = list(parent).index(elem)
+                for offset, child in enumerate(list(elem)):
+                    parent.insert(idx + offset, child)
+                parent.remove(elem)
+                accepted_ins += 1
+            elif local in _WORD_FORMAT_CHANGE_TAGS:
+                parent.remove(elem)
+                dropped_fmt += 1
+
+        if accepted_ins or dropped_del or dropped_fmt:
+            pkg.set_xml(part, root)
+            summary = []
+            if accepted_ins:
+                summary.append(f"{accepted_ins} insertion(s) accepted")
+            if dropped_del:
+                summary.append(f"{dropped_del} deletion(s) removed")
+            if dropped_fmt:
+                summary.append(f"{dropped_fmt} format-change record(s) removed")
+            actions.append(
+                CleanAction(
+                    layer=Layer.LAYER3_INTERNAL_XML,
+                    location=part,
+                    field="tracked changes",
+                    action="accepted",
+                    before=", ".join(summary),
+                    after="clean body XML",
+                )
+            )
+
+    return actions
+
+
 def _should_anonymize_author(author: str, profile: Profile) -> bool:
     cleaned = author.strip()
     if not cleaned:
@@ -526,7 +837,7 @@ def _clean_authors_and_revisions(pkg: OpcPackage, profile: Profile) -> list[Clea
         if not lower.endswith(".xml"):
             continue
 
-        if lower in {"word/comments.xml", "word/people.xml", "word/document.xml"}:
+        if lower in {"word/comments.xml", "word/people.xml"} or _is_word_body_xml(lower):
             try:
                 root = pkg.read_xml(part)
             except Exception:
@@ -539,7 +850,13 @@ def _clean_authors_and_revisions(pkg: OpcPackage, profile: Profile) -> list[Clea
                 target_tag = (
                     (lower == "word/comments.xml" and local == "comment")
                     or (lower == "word/people.xml" and local == "person")
-                    or (lower == "word/document.xml" and local in {"ins", "del"})
+                    or (
+                        _is_word_body_xml(lower)
+                        and (
+                            local in {"ins", "del", "moveFrom", "moveTo"}
+                            or local in _WORD_FORMAT_CHANGE_TAGS
+                        )
+                    )
                 )
                 if not target_tag:
                     continue
@@ -640,75 +957,225 @@ def _clean_authors_and_revisions(pkg: OpcPackage, profile: Profile) -> list[Clea
     return actions
 
 
-def _clean_forensic_ids(pkg: OpcPackage) -> list[CleanAction]:
+def _clean_forensic_ids(pkg: OpcPackage, *, strip_all: bool = False) -> list[CleanAction]:
     actions: list[CleanAction] = []
-    if pkg.office_type != OfficeType.DOCX:
-        return actions
 
-    settings_part = pkg.find_part_case_insensitive("word/settings.xml")
-    if not settings_part:
-        return actions
+    if pkg.office_type == OfficeType.DOCX:
+        settings_part = pkg.find_part_case_insensitive("word/settings.xml")
+        if settings_part:
+            try:
+                root = pkg.read_xml(settings_part)
+                modified = False
+                for elem in list(root.iter()):
+                    if not isinstance(elem.tag, str):
+                        continue
+                    local = etree.QName(elem.tag).localname
+                    parent = elem.getparent()
+                    if parent is None:
+                        continue
+                    if strip_all and local in {"rsids", "docId"}:
+                        parent.remove(elem)
+                        modified = True
+                        actions.append(
+                            CleanAction(
+                                layer=Layer.LAYER3_INTERNAL_XML,
+                                location=settings_part,
+                                field=f"w:{local}" if local == "rsids" else "w14:docId",
+                                action="removed",
+                                before=f"<{local}>",
+                                after="",
+                            )
+                        )
+                    elif local == "rsidRoot":
+                        for k, v in elem.attrib.items():
+                            if etree.QName(k).localname == "val":
+                                val_up = v.strip().upper()
+                                if val_up in KNOWN_TEMPLATE_RSID_ROOTS:
+                                    parent.remove(elem)
+                                    modified = True
+                                    actions.append(
+                                        CleanAction(
+                                            layer=Layer.LAYER3_INTERNAL_XML,
+                                            location=settings_part,
+                                            field="w:rsidRoot",
+                                            action="removed",
+                                            before=val_up,
+                                            after="",
+                                        )
+                                    )
+                    elif local == "docId":
+                        for k, v in elem.attrib.items():
+                            if etree.QName(k).localname == "val":
+                                val_up = v.strip().upper()
+                                if val_up in KNOWN_TEMPLATE_DOC_IDS:
+                                    parent.remove(elem)
+                                    modified = True
+                                    actions.append(
+                                        CleanAction(
+                                            layer=Layer.LAYER3_INTERNAL_XML,
+                                            location=settings_part,
+                                            field="w14:docId",
+                                            action="removed",
+                                            before=val_up,
+                                            after="",
+                                        )
+                                    )
+                if modified:
+                    pkg.set_xml(settings_part, root)
+            except Exception:
+                pass
 
-    try:
-        root = pkg.read_xml(settings_part)
-    except Exception:
-        return actions
+        if strip_all:
+            for part in list(pkg.list_parts()):
+                lower = part.lower()
+                if not (lower.startswith("word/") and lower.endswith(".xml")):
+                    continue
+                raw = pkg.read_bytes(part)
+                if b"rsid" not in raw and b"paraId" not in raw and b"textId" not in raw:
+                    continue
+                try:
+                    root = pkg.read_xml(part)
+                except Exception:
+                    continue
+                removed_attrs = 0
+                for elem in root.iter():
+                    if not isinstance(elem.tag, str):
+                        continue
+                    for k in list(elem.attrib):
+                        local_attr = etree.QName(k).localname
+                        if local_attr.startswith("rsid") or local_attr in {"paraId", "textId"}:
+                            del elem.attrib[k]
+                            removed_attrs += 1
+                if removed_attrs:
+                    pkg.set_xml(part, root)
+                    actions.append(
+                        CleanAction(
+                            layer=Layer.LAYER3_INTERNAL_XML,
+                            location=part,
+                            field="w:rsid* / w14:paraId",
+                            action="removed",
+                            before=f"{removed_attrs} forensic attribute(s)",
+                            after="",
+                        )
+                    )
 
-    modified = False
-    for elem in list(root.iter()):
-        if not isinstance(elem.tag, str):
-            continue
-        local = etree.QName(elem.tag).localname
-        if local == "rsidRoot":
-            for k, v in elem.attrib.items():
-                if etree.QName(k).localname == "val":
-                    val_up = v.strip().upper()
-                    if val_up in KNOWN_TEMPLATE_RSID_ROOTS:
-                        parent = elem.getparent()
-                        if parent is not None:
-                            parent.remove(elem)
+    elif pkg.office_type == OfficeType.XLSX:
+        wb_part = pkg.find_part_case_insensitive("xl/workbook.xml")
+        if wb_part:
+            try:
+                root = pkg.read_xml(wb_part)
+                modified = False
+                for elem in root.iter():
+                    if not isinstance(elem.tag, str):
+                        continue
+                    if etree.QName(elem.tag).localname == "calcPr":
+                        calc_id = (elem.get("calcId") or "").strip()
+                        if calc_id and (strip_all or calc_id in KNOWN_EXCEL_TEMPLATE_CALC_IDS):
+                            del elem.attrib["calcId"]
                             modified = True
                             actions.append(
                                 CleanAction(
                                     layer=Layer.LAYER3_INTERNAL_XML,
-                                    location=settings_part,
-                                    field="w:rsidRoot",
+                                    location=wb_part,
+                                    field="calcPr/@calcId",
                                     action="removed",
-                                    before=val_up,
+                                    before=calc_id,
                                     after="",
                                 )
                             )
-        elif local == "docId":
-            for k, v in elem.attrib.items():
-                if etree.QName(k).localname == "val":
-                    val_up = v.strip().upper()
-                    if val_up in KNOWN_TEMPLATE_DOC_IDS:
-                        parent = elem.getparent()
-                        if parent is not None:
-                            parent.remove(elem)
-                            modified = True
-                            actions.append(
-                                CleanAction(
-                                    layer=Layer.LAYER3_INTERNAL_XML,
-                                    location=settings_part,
-                                    field="w14:docId",
-                                    action="removed",
-                                    before=val_up,
-                                    after="",
-                                )
-                            )
+                if modified:
+                    pkg.set_xml(wb_part, root)
+            except Exception:
+                pass
 
-    if modified:
-        pkg.set_xml(settings_part, root)
+        if strip_all:
+            for part in list(pkg.list_parts()):
+                lower = part.lower()
+                if not (lower == "xl/workbook.xml" or lower.startswith("xl/worksheets/")):
+                    continue
+                if not lower.endswith(".xml"):
+                    continue
+                raw = pkg.read_bytes(part)
+                if b"uid=" not in raw:
+                    continue
+                try:
+                    root = pkg.read_xml(part)
+                except Exception:
+                    continue
+                removed_uids = 0
+                for elem in root.iter():
+                    if not isinstance(elem.tag, str):
+                        continue
+                    for k in list(elem.attrib):
+                        if _is_xr_uid_attr(k):
+                            del elem.attrib[k]
+                            removed_uids += 1
+                if removed_uids:
+                    pkg.set_xml(part, root)
+                    actions.append(
+                        CleanAction(
+                            layer=Layer.LAYER3_INTERNAL_XML,
+                            location=part,
+                            field="xr:uid",
+                            action="removed",
+                            before=f"{removed_uids} revision GUID(s)",
+                            after="",
+                        )
+                    )
+
+    elif pkg.office_type == OfficeType.PPTX and strip_all:
+        for part in list(pkg.list_parts()):
+            lower = part.lower()
+            if not (lower == "ppt/presentation.xml" or lower.startswith("ppt/slides/slide")):
+                continue
+            if not lower.endswith(".xml"):
+                continue
+            raw = pkg.read_bytes(part)
+            if b"creationId" not in raw and b"modId" not in raw:
+                continue
+            try:
+                root = pkg.read_xml(part)
+            except Exception:
+                continue
+            removed_ids = 0
+            for elem in list(root.iter()):
+                if isinstance(elem.tag, str) and _is_ppt_forensic_elem(elem.tag):
+                    parent = elem.getparent()
+                    if parent is not None:
+                        parent.remove(elem)
+                        removed_ids += 1
+            if removed_ids:
+                pkg.set_xml(part, root)
+                actions.append(
+                    CleanAction(
+                        layer=Layer.LAYER3_INTERNAL_XML,
+                        location=part,
+                        field="p14:creationId / modId",
+                        action="removed",
+                        before=f"{removed_ids} session ID(s)",
+                        after="",
+                    )
+                )
+
     return actions
 
 
-def clean_internal_xml(pkg: OpcPackage, profile: Profile) -> list[CleanAction]:
-    """Run all Layer 3 internal XML cleaning operations (never mutates visible body text)."""
+def clean_internal_xml(
+    pkg: OpcPackage,
+    profile: Profile,
+    *,
+    options: CleanOptions | None = None,
+) -> list[CleanAction]:
+    """Run all Layer 3 internal XML cleaning operations."""
+    opts = options or CleanOptions()
     actions: list[CleanAction] = []
     actions.extend(_clean_themes(pkg))
     actions.extend(_clean_xml_comments(pkg))
     actions.extend(_clean_alt_texts(pkg))
+    if opts.strip_comments:
+        actions.extend(_strip_all_comments(pkg))
+    if opts.accept_revisions:
+        actions.extend(_accept_word_revisions(pkg))
     actions.extend(_clean_authors_and_revisions(pkg, profile))
-    actions.extend(_clean_forensic_ids(pkg))
+    actions.extend(_clean_forensic_ids(pkg, strip_all=opts.strip_forensic_ids))
     return actions

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from lxml import etree
 
-from noofficeaimark.models import CleanAction, Finding, Layer, Profile, Severity
+from noofficeaimark.models import CleanAction, CleanOptions, Finding, Layer, Profile, Severity
 from noofficeaimark.opc.package import OpcPackage, companion_rels_path, resolve_rel_target
 from noofficeaimark.signatures import (
     STANDARD_CUSTOM_XML_NAMESPACE_PREFIXES,
@@ -17,6 +17,12 @@ def _is_standard_namespace(ns: str | None) -> bool:
     if not ns:
         return False
     return any(ns.startswith(prefix) for prefix in STANDARD_CUSTOM_XML_NAMESPACE_PREFIXES)
+
+
+def _is_preserved_by_user(ns: str | None, extra_prefixes: tuple[str, ...]) -> bool:
+    if not ns or not extra_prefixes:
+        return False
+    return any(ns.startswith(prefix) for prefix in extra_prefixes)
 
 
 def _classify_custom_xml_part(pkg: OpcPackage, part: str) -> tuple[str, str, str | None]:
@@ -65,7 +71,7 @@ def inspect_custom_xml(pkg: OpcPackage) -> list[Finding]:
                     location=part,
                     field="customXml (standard)",
                     value=truncate_value(root_label),
-                    reason="Standard Microsoft Office customXml part (e.g. bibliography/cover page)",
+                    reason="Standard Microsoft Office customXml part (e.g. bibliography/cover page/MIP label)",
                     severity=Severity.LOW,
                     ai_tool_signal=False,
                 )
@@ -109,9 +115,16 @@ def _find_linked_item_props(pkg: OpcPackage, item_part: str) -> list[str]:
     return targets
 
 
-def clean_custom_xml(pkg: OpcPackage, profile: Profile) -> list[CleanAction]:
-    """Selectively remove tool-generated (or non-standard in strict mode) customXml parts."""
+def clean_custom_xml(
+    pkg: OpcPackage,
+    profile: Profile,
+    *,
+    options: CleanOptions | None = None,
+) -> list[CleanAction]:
+    """Selectively remove customXml parts while honoring standard and user whitelists."""
+    opts = options or CleanOptions()
     actions: list[CleanAction] = []
+
     for part in list(pkg.list_parts()):
         lower = part.lower()
         if not lower.startswith("customxml/") or not lower.endswith(".xml"):
@@ -120,8 +133,14 @@ def clean_custom_xml(pkg: OpcPackage, profile: Profile) -> list[CleanAction]:
             continue
 
         root_label, ns, tool_match = _classify_custom_xml_part(pkg, part)
+
+        if _is_preserved_by_user(ns, opts.preserve_custom_xml_namespaces):
+            continue
+
         should_remove = False
-        if tool_match:
+        if opts.strip_all_custom_xml:
+            should_remove = True
+        elif tool_match:
             should_remove = True
         elif profile == Profile.STRICT and not _is_standard_namespace(ns):
             should_remove = True

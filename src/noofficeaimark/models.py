@@ -66,6 +66,17 @@ class NormalizeOptions:
 
 
 @dataclass(slots=True)
+class CleanOptions:
+    """Fine-grained Phase 3 cleaning controls for comments, revisions, forensic IDs, and customXml."""
+
+    strip_comments: bool = False
+    accept_revisions: bool = False
+    strip_forensic_ids: bool = False
+    strip_all_custom_xml: bool = False
+    preserve_custom_xml_namespaces: tuple[str, ...] = ()
+
+
+@dataclass(slots=True)
 class Finding:
     """A single detected metadata trace or advisory warning."""
 

@@ -10,7 +10,7 @@ import typer
 from rich.console import Console
 
 from noofficeaimark import __version__
-from noofficeaimark.models import FileStatus, NormalizeOptions, Profile
+from noofficeaimark.models import CleanOptions, FileStatus, NormalizeOptions, Profile
 from noofficeaimark.pipeline import clean_target, inspect_target, verify_target
 from noofficeaimark.reporters.console import (
     render_clean_results_console,
@@ -197,6 +197,41 @@ def clean(
             help="Replacement Application name in docProps/app.xml (normalize).",
         ),
     ] = None,
+    strip_comments: Annotated[
+        bool,
+        typer.Option(
+            "--strip-comments",
+            help="Remove all comments, comment author lists, and inline Word comment markers.",
+        ),
+    ] = False,
+    accept_revisions: Annotated[
+        bool,
+        typer.Option(
+            "--accept-revisions",
+            help="Accept Word tracked changes (unwrap insertions, drop deletions & format history).",
+        ),
+    ] = False,
+    strip_forensic_ids: Annotated[
+        bool,
+        typer.Option(
+            "--strip-forensic-ids",
+            help="Strip all editing session IDs (w:rsid*, w14:docId/paraId, calcId, xr:uid, p14:creationId).",
+        ),
+    ] = False,
+    strip_all_custom_xml: Annotated[
+        bool,
+        typer.Option(
+            "--strip-all-custom-xml",
+            help="Remove all customXml parts including standard Office namespaces unless preserved.",
+        ),
+    ] = False,
+    preserve_custom_xml_ns: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--preserve-custom-xml-ns",
+            help="Namespace prefix to preserve in customXml/ (repeatable).",
+        ),
+    ] = None,
     dry_run: Annotated[
         bool,
         typer.Option(
@@ -245,6 +280,13 @@ def clean(
         if profile == Profile.NORMALIZE
         else None
     )
+    clean_opts = CleanOptions(
+        strip_comments=strip_comments,
+        accept_revisions=accept_revisions,
+        strip_forensic_ids=strip_forensic_ids,
+        strip_all_custom_xml=strip_all_custom_xml,
+        preserve_custom_xml_namespaces=tuple(preserve_custom_xml_ns or ()),
+    )
 
     results = clean_target(
         target,
@@ -255,6 +297,7 @@ def clean(
         recursive=recursive,
         profile=profile,
         normalize_options=norm_opts,
+        clean_options=clean_opts,
         verify=do_verify,
     )
 

@@ -51,6 +51,11 @@ KNOWN_TEMPLATE_DOC_IDS: dict[str, str] = {
     "24062061": "python-docx default template w14:docId (24062061)",
 }
 
+# Known hardcoded Excel calcPr/@calcId values emitted by openpyxl and XlsxWriter.
+KNOWN_EXCEL_TEMPLATE_CALC_IDS: dict[str, str] = {
+    "124519": "openpyxl/XlsxWriter hardcoded calcPr/@calcId (124519)",
+}
+
 # Theme names that leak AI or generator tools (e.g. ChatGPT Excel color theme).
 THEME_TOOL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("ChatGPT", re.compile(r"\bchatgpt\b", re.IGNORECASE)),
@@ -81,13 +86,18 @@ VISIBLE_AI_CAPTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"AI(?:によって|で)?生成された画像"),
 )
 
-# Standard Microsoft Office customXml namespaces (distinguished from unknown/tool customXml).
+# Standard Microsoft Office customXml namespaces (protected unless --strip-all-custom-xml is set).
 STANDARD_CUSTOM_XML_NAMESPACE_PREFIXES: tuple[str, ...] = (
     "http://schemas.openxmlformats.org/officeDocument/2006/bibliography",
+    "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties",
     "http://schemas.openxmlformats.org/package/2006/metadata/core-properties",
     "http://schemas.microsoft.com/office/2006/coverPageProps",
     "http://schemas.microsoft.com/office/2006/metadata/",
+    "http://schemas.microsoft.com/office/2006/activeX",
+    "http://schemas.microsoft.com/office/2009/07/customui",
     "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas",
+    "http://schemas.microsoft.com/office/word/2012/wordprocessingDrawing",
+    "http://schemas.microsoft.com/office/2020/mipLabels",
 )
 
 # Image metadata keywords that strongly indicate AI or programmatic generation.

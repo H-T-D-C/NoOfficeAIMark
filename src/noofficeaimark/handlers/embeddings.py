@@ -5,7 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import PurePosixPath
 
-from noofficeaimark.models import CleanAction, Finding, Layer, NormalizeOptions, Profile, Severity
+from noofficeaimark.models import (
+    CleanAction,
+    CleanOptions,
+    Finding,
+    Layer,
+    NormalizeOptions,
+    Profile,
+    Severity,
+)
 from noofficeaimark.opc.package import OpcPackage
 from noofficeaimark.opc.security import (
     MAX_EMBEDDING_DEPTH,
@@ -16,7 +24,7 @@ from noofficeaimark.signatures import SUPPORTED_EXTENSIONS
 
 PackageInspectorFn = Callable[[OpcPackage, int], list[Finding]]
 PackageCleanerFn = Callable[
-    [bytes, str, Profile, NormalizeOptions | None, int],
+    [bytes, str, Profile, NormalizeOptions | None, CleanOptions | None, int],
     tuple[bytes, list[CleanAction]],
 ]
 
@@ -73,6 +81,7 @@ def clean_embeddings(
     *,
     profile: Profile,
     normalize_options: NormalizeOptions | None = None,
+    clean_options: CleanOptions | None = None,
     depth: int = 0,
 ) -> list[CleanAction]:
     """Recursively clean embedded .docx/.xlsx/.pptx files under */embeddings/*."""
@@ -90,7 +99,6 @@ def clean_embeddings(
             continue
 
         try:
-            # Quick check that this is a supported OOXML package before recursing.
             OpcPackage.from_bytes(raw, source_name=part)
         except OpcError:
             continue
@@ -100,6 +108,7 @@ def clean_embeddings(
             part,
             profile,
             normalize_options,
+            clean_options,
             depth + 1,
         )
         if nested_actions:
