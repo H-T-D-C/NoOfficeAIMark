@@ -28,7 +28,19 @@ AI（ChatGPT / Claude / Gemini / Copilot 等）やプログラム用ライブラ
 
 ## クイックスタート
 
-### 1. セットアップ（Python 3.12+）
+### 1. Windows で簡単に起動する（推奨）
+
+リポジトリの直下にある **`start.bat`** をダブルクリックするだけで、初回セットアップ（`.venv` 作成・依存インストール）からローカル Web UI の起動・ブラウザ自動オープンまで完結します（Python 3.12+ または `uv` が必要）。
+
+```bat
+REM 通常起動 (http://127.0.0.1:8765)
+start.bat
+
+REM ポート番号を変更して起動する場合
+start.bat 9000
+```
+
+### 2. 手動セットアップ（macOS / Linux / Windows CLI）
 
 ```bash
 uv venv
@@ -36,14 +48,14 @@ source .venv/bin/activate
 uv pip install -e .
 ```
 
-### 2. ローカル Web UI で使う（ドラッグ＆ドロップ）
+### 3. ローカル Web UI をコマンドから起動する
 
 ```bash
-noofficeaimark web
-# ブラウザで http://127.0.0.1:8765 を開く（完全ローカル処理・外部送信なし）
+noofficeaimark web --open
+# ブラウザで http://127.0.0.1:8765 が自動で開きます（完全ローカル処理・外部送信なし）
 ```
 
-### 3. CLI の基本コマンド
+### 4. CLI の基本コマンド
 
 ```bash
 # 1) 検査（非破壊：どの層に何の痕跡があるか確認）
