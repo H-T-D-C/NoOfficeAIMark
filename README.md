@@ -22,7 +22,7 @@ AI（ChatGPT / Claude / Gemini / Copilot 等）やプログラム用ライブラ
 - ✅ **Phase 1**: Layer 1〜5 網羅スキャナー & `inspect` CLI
 - ✅ **Phase 2**: 外科的 OOXML クリーニング・無劣化画像/C2PA 除去・埋め込み再帰処理・`clean` / `verify` CLI
 - ✅ **Phase 3**: コメント完全削除・Word 変更履歴承諾・全フォレンジック ID 除去・`customXml` ホワイトリスト制御・複雑ドキュメント非破壊回帰テスト
-- ⏳ **Phase 4（次期予定）**: ローカル Web UI（`.agents/skills/gemini-frontend-design/` インストール済み）
+- ⏳ **Phase 4（次期予定）**: ローカル Web UI（ドラッグ＆ドロップ対応）
 
 ---
 
@@ -63,17 +63,3 @@ noofficeaimark verify report_public.docx --profile strict
 - **[docs/CLI_REFERENCE.md](./docs/CLI_REFERENCE.md)** — 全コマンド構文・全オプション一覧・3 プロファイル詳細比較・ユースケース別 12 の実践例文・終了コード・JSON スキーマ
 - **[PLAN.md](./PLAN.md)** — AI／プログラム生成 Office ファイルのメタデータ調査レポートおよび全体開発計画書
 
----
-
-## 開発・テスト
-
-基本は `dev` ブランチで開発・テストを完結させ、一区切りついたタイミングで `main` へ反映する運用としています。
-
-```bash
-# テスト実行
-pytest
-
-# リンター・フォーマット確認
-ruff check src tests
-ruff format --check src tests
-```
