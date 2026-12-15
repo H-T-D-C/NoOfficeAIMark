@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NoOfficeAIMark</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231B4FD8'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' stroke='%23FFFFFF' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <a href="/" class="wordmark">NoOfficeAIMark</a>
+        <span class="brand-subtitle">Office ファイルの生成メタデータ検査と削除</span>
+      </div>
+      <div class="topbar-meta" aria-label="動作モード">
+        <span class="local-note">完全ローカル処理<span class="local-note-detail"> (外部送信なし)</span></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="workbench" aria-label="ファイル選択とクリーニング設定">
+      <div class="pane pane-files">
+        <div class="pane-header">
+          <h1 class="pane-title">対象ファイル</h1>
+          <button type="button" class="text-action" id="clearAllBtn" hidden>すべてクリア</button>
+        </div>
+
+        <label class="dropzone" id="dropzone" for="fileInput" tabindex="0">
+          <input
+            type="file"
+            id="fileInput"
+            accept=".docx,.xlsx,.pptx"
+            multiple
+            hidden
+          />
+          <svg class="dropzone-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="12" y1="18" x2="12" y2="12"></line>
+            <polyline points="9 15 12 12 15 15"></polyline>
+          </svg>
+          <span class="dropzone-lead">.docx / .xlsx / .pptx をここにドロップ</span>
+          <span class="dropzone-hint">またはクリックして複数ファイルを選択すると自動で非破壊検査を実行します</span>
+        </label>
+
+        <div class="file-list-wrap" id="fileListWrap" hidden>
+          <ul class="file-list" id="fileList" aria-label="選択中のファイル一覧"></ul>
+        </div>
+      </div>
+
+      <div class="pane pane-controls">
+        <div class="pane-header">
+          <h2 class="pane-title">クリーニング設定</h2>
+        </div>
+
+        <div class="control-block">
+          <span class="control-label" id="profileGroupLabel">プロファイル</span>
+          <div class="segmented" role="radiogroup" aria-labelledby="profileGroupLabel">
+            <label class="segmented-item">
+              <input type="radio" name="profile" value="ai-traces" checked />
+              <span>ai-traces</span>
+            </label>
+            <label class="segmented-item">
+              <input type="radio" name="profile" value="strict" />
+              <span>strict</span>
+            </label>
+            <label class="segmented-item">
+              <input type="radio" name="profile" value="normalize" />
+              <span>normalize</span>
+            </label>
+          </div>
+          <p class="control-desc" id="profileDesc">
+            AI や生成ライブラリ固有の痕跡のみを狙い撃ちで除去し、正当なタイトルや人名は保持します。
+          </p>
+        </div>
+
+        <div class="normalize-fields" id="normalizeFields" hidden>
+          <div class="field-grid">
+            <label class="text-field">
+              <span>作成者 (dc:creator)</span>
+              <input type="text" id="optAuthor" placeholder="例: Yamada Taro" autocomplete="off" />
+            </label>
+            <label class="text-field">
+              <span>最終更新者 (cp:lastModifiedBy)</span>
+              <input type="text" id="optLastModifiedBy" placeholder="空欄なら作成者と同じ" autocomplete="off" />
+            </label>
+            <label class="text-field">
+              <span>作成日時 (W3CDTF)</span>
+              <input type="text" id="optCreated" placeholder="2026-12-01T09:00:00Z" autocomplete="off" />
+            </label>
+            <label class="text-field">
+              <span>更新日時 (W3CDTF)</span>
+              <input type="text" id="optModified" placeholder="2026-12-02T14:30:00Z" autocomplete="off" />
+            </label>
+          </div>
+          <label class="text-field">
+            <span>アプリケーション名 (docProps/app.xml)</span>
+            <input type="text" id="optApp" placeholder="例: Microsoft Office Word" autocomplete="off" />
+          </label>
+        </div>
+
+        <div class="control-block">
+          <span class="control-label">追加オプション</span>
+          <div class="option-list">
+            <label class="check-row">
+              <input type="checkbox" id="optStripComments" />
+              <span>コメントと作成者リストを完全削除</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="optAcceptRevisions" />
+              <span>Word の変更履歴を承諾して履歴情報を消去</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="optStripForensicIds" />
+              <span>編集セッション ID (rsid / calcId / xr:uid / p14) を一括除去</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="optStripAllCustomXml" />
+              <span>標準 Office 名前空間を含むすべての customXml を削除</span>
+            </label>
+          </div>
+
+          <label class="text-field preserve-field">
+            <span>保護する customXml 名前空間 (任意・カンマまたは改行区切り)</span>
+            <input
+              type="text"
+              id="optPreserveNs"
+              placeholder="例: https://corp.example.com/schema"
+              autocomplete="off"
+            />
+          </label>
+        </div>
+
+        <div class="action-bar">
+          <button type="button" class="primary-btn" id="cleanBtn" disabled>
+            メタデータを削除して検証
+          </button>
+          <span class="status-message" id="statusMessage" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="results-stage" id="resultsStage" aria-label="検査と削除の結果">
+      <div class="empty-stage" id="emptyStage">
+        <h2>5 層のメタデータを非破壊で検査し、外科的に除去します</h2>
+        <p>
+          ファイルをドロップすると、標準プロパティ (docProps)、C2PA 来歴署名、内部 XML (テーマ名・コメント・Alt Text・フォレンジック ID)、埋め込み画像・埋め込みグラフ、ZIP コンテナヘッダまで自動で解析します。
+        </p>
+      </div>
+
+      <div class="results-content" id="resultsContent" hidden>
+        <div class="summary-strip" id="summaryStrip">
+          <div class="summary-metrics" id="summaryMetrics"></div>
+          <div class="summary-downloads" id="summaryDownloads"></div>
+        </div>
+
+        <div class="file-tabs" id="fileTabs" role="tablist" aria-label="ファイル別結果" hidden></div>
+
+        <div class="results-toolbar">
+          <div class="segmented segmented-compact" role="tablist" aria-label="表示切替">
+            <button type="button" class="tab-btn is-active" id="tabInspect" role="tab" aria-selected="true">
+              検査結果 (Layer 1-5)
+            </button>
+            <button type="button" class="tab-btn" id="tabClean" role="tab" aria-selected="false" disabled>
+              削除アクション (Before -> After)
+            </button>
+          </div>
+
+          <div class="toolbar-right">
+            <label class="check-row check-inline" id="aiOnlyWrap">
+              <input type="checkbox" id="filterAiOnly" />
+              <span>AI・ツール痕跡と警告のみ表示</span>
+            </label>
+            <a class="download-link" id="singleDownloadLink" hidden download>クリーン済みファイルを保存</a>
+          </div>
+        </div>
+
+        <div class="advisory-banner" id="advisoryBanner" hidden></div>
+
+        <div class="table-wrap">
+          <table class="data-table" id="resultsTable">
+            <thead id="tableHead"></thead>
+            <tbody id="tableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>対応形式: .docx / .xlsx / .pptx (暗号化・デジタル署名済みファイルは安全のため自動スキップ)</span>
+      <span>本文・数式・書式・ICC プロファイルは保持されます</span>
+    </div>
+  </footer>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -22,7 +22,7 @@ AI（ChatGPT / Claude / Gemini / Copilot 等）やプログラム用ライブラ
 - ✅ **Phase 1**: Layer 1〜5 網羅スキャナー & `inspect` CLI
 - ✅ **Phase 2**: 外科的 OOXML クリーニング・無劣化画像/C2PA 除去・埋め込み再帰処理・`clean` / `verify` CLI
 - ✅ **Phase 3**: コメント完全削除・Word 変更履歴承諾・全フォレンジック ID 除去・`customXml` ホワイトリスト制御・複雑ドキュメント非破壊回帰テスト
-- ⏳ **Phase 4（次期予定）**: ローカル Web UI（ドラッグ＆ドロップ対応）
+- ✅ **Phase 4**: ローカル Web UI（ドラッグ＆ドロップ一括検査・削除・再検証・単体／ZIP ダウンロード）
 
 ---
 
@@ -33,10 +33,17 @@ AI（ChatGPT / Claude / Gemini / Copilot 等）やプログラム用ライブラ
 ```bash
 uv venv
 source .venv/bin/activate
-uv pip install -e ".[dev]"
+uv pip install -e .
 ```
 
-### 2. 基本の 3 コマンド
+### 2. ローカル Web UI で使う（ドラッグ＆ドロップ）
+
+```bash
+noofficeaimark web
+# ブラウザで http://127.0.0.1:8765 を開く（完全ローカル処理・外部送信なし）
+```
+
+### 3. CLI の基本コマンド
 
 ```bash
 # 1) 検査（非破壊：どの層に何の痕跡があるか確認）
