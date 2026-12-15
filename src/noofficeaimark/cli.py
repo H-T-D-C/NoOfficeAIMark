@@ -377,3 +377,34 @@ def verify(
         raise typer.Exit(code=2)
     if not all_passed:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def web(
+    host: Annotated[
+        str,
+        typer.Option(
+            "--host",
+            help="Bind address (keep 127.0.0.1 for local-only operation).",
+        ),
+    ] = "127.0.0.1",
+    port: Annotated[
+        int,
+        typer.Option(
+            "--port",
+            help="Port number to listen on.",
+        ),
+    ] = 8765,
+) -> None:
+    """Start the local browser Web UI (runs completely offline on your machine)."""
+    import uvicorn
+
+    from noofficeaimark.web.app import create_app
+
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        typer.echo(
+            f"Warning: binding to '{host}' exposes the local Web UI beyond loopback.",
+            err=True,
+        )
+    typer.echo(f"Starting NoOfficeAIMark Web UI at http://{host}:{port}")
+    uvicorn.run(create_app(), host=host, port=port, log_level="warning")
